@@ -16,54 +16,6 @@ func Exp(x float32) float32 {
 	return exp(x)
 }
 
-func exp(x float32) float32 {
-	const (
-		Ln2Hi = float32(6.9313812256e-01)
-		Ln2Lo = float32(9.0580006145e-06)
-		Log2e = float32(1.4426950216e+00)
-
-		Overflow  = 7.09782712893383973096e+02
-		Underflow = -7.45133219101941108420e+02
-		NearZero  = 1.0 / (1 << 28) // 2**-28
-
-		LogMax = 0x42b2d4fc // The bitmask of log(FLT_MAX), rounded down.  This value is the largest input that can be passed to exp() without producing overflow.
-		LogMin = 0x42aeac50 // The bitmask of |log(REAL_FLT_MIN)|, rounding down
-
-	)
-	// hx := Float32bits(x) & uint32(0x7fffffff)
-
-	// special cases
-	switch {
-	case IsNaN(x) || IsInf(x, 1):
-		return x
-	case IsInf(x, -1):
-		return 0
-	case x > Overflow:
-		return Inf(1)
-	case x < Underflow:
-		// case hx > LogMax:
-		// 	return Inf(1)
-		// case x < 0 && hx > LogMin:
-		return 0
-	case -NearZero < x && x < NearZero:
-		return 1 + x
-	}
-
-	// reduce; computed as r = hi - lo for extra precision.
-	var k int
-	switch {
-	case x < 0:
-		k = int(Log2e*x - 0.5)
-	case x > 0:
-		k = int(Log2e*x + 0.5)
-	}
-	hi := x - float32(k)*Ln2Hi
-	lo := float32(k) * Ln2Lo
-
-	// compute
-	return expmulti(hi, lo, k)
-}
-
 // Exp2 returns 2**x, the base-2 exponential of x.
 //
 // Special cases are the same as Exp.
@@ -79,37 +31,36 @@ func exp2(x float32) float32 {
 		Ln2Hi = 6.9313812256e-01
 		Ln2Lo = 9.0580006145e-06
 
-		Overflow  = 1.0239999999999999e+03
-		Underflow = -1.0740e+03
+		Overflow  = 128  // 2**128 is larger than the largest float32
+		Underflow = -150 // 2**-150 is rounded to 0
 	)
 
 	// special cases
 	switch {
-	case IsNaN(x) || IsInf(x, 1):
+	case IsNaN(x):
 		return x
-	case IsInf(x, -1):
-		return 0
-	case x > Overflow:
+	case x >= Overflow:
 		return Inf(1)
-	case x < Underflow:
+	case x <= Underflow:
 		return 0
 	}
 
 	// argument reduction; x = r×lg(e) + k with |r| ≤ ln(2)/2.
 	// computed as r = hi - lo for extra precision.
-	var k int
-	switch {
-	case x > 0:
-		k = int(x + 0.5)
-	case x < 0:
-		k = int(x - 0.5)
-	}
+	k := int(x + halfWithSign(x))
 	t := x - float32(k)
 	hi := t * Ln2Hi
 	lo := -t * Ln2Lo
 
 	// compute
 	return expmulti(hi, lo, k)
+}
+
+// halfWithSign returns 0.5 with the sign of x, to round x to the nearest
+// integer. It has no branches, because the sign is often unpredictable.
+func halfWithSign(x float32) float32 {
+	const half = 0x3f000000 // the bits of 0.5
+	return Float32frombits(half | Float32bits(x)&signMask)
 }
 
 // exp1 returns e**r × 2**k where r = hi - lo and |r| ≤ ln(2)/2.
@@ -126,6 +77,18 @@ func expmulti(hi, lo float32, k int) float32 {
 	t := r * r
 	c := r - t*(P1+t*(P2+t*(P3+t*(P4+t*P5))))
 	y := 1 - ((lo - (r*c)/(2-c)) - hi)
-	// TODO(rsc): make sure Ldexp can handle boundary k
-	return Ldexp(y, k)
+	return scalb(y, k)
+}
+
+// scalb returns y × 2**k. It is a faster Ldexp for the results of expmulti,
+// where y is close to 1. y has to be a positive normal number, and the result
+// must not overflow.
+func scalb(y float32, k int) float32 {
+	const denormal = 32 // shifts the smallest results into the normal range
+
+	bits := Float32bits(y)
+	if int(bits>>shift)+k > 0 {
+		return Float32frombits(bits + uint32(k)<<shift)
+	}
+	return Float32frombits(bits+uint32(k+denormal)<<shift) * (1.0 / (1 << denormal))
 }
