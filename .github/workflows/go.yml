@@ -16,10 +16,13 @@ jobs:
     - name: Set up Go
       uses: actions/setup-go@v3
       with:
-        go-version: 1.18
-
-    - name: Check no float64 usage
-      run: go test -v -run TestNoFloat64 .
+        go-version: '1.18'
 
     - name: Test
       run: go test -v ./...
+
+    - name: Test (noasm)
+      run: go test -v -tags noasm ./...
+
+    - name: Build (tinygo tag)
+      run: go build -tags tinygo .

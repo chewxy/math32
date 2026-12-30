@@ -20,7 +20,7 @@ func TestNoFloat64(t *testing.T) {
 	// Legacy thin wrappers over stdlib math (and Float64bits helpers in unsafe.go).
 	// Do not add new files here: math32 targets microcontrollers and single-precision FPUs
 	// where float64 arithmetic is emulated in software.
-	allowed := map[string]bool{
+	allowedFiles := map[string]bool{
 		"cbrt.go":   true,
 		"erf.go":    true,
 		"erfc.go":   true,
@@ -33,57 +33,98 @@ func TestNoFloat64(t *testing.T) {
 		"log1p.go":  true,
 		"log2.go":   true,
 		"logb.go":   true,
-		"pow.go":    true, // Pow10 delegates to math.Pow10
 		"unsafe.go": true,
 		"y0.go":     true,
 		"y1.go":     true,
 	}
-
-	pkg, err := build.Default.ImportDir(".", 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	fset := token.NewFileSet()
-	var files []*ast.File
-	for _, name := range pkg.GoFiles {
-		f, err := parser.ParseFile(fset, name, nil, 0)
-		if err != nil {
-			t.Fatalf("parse %s: %v", name, err)
-		}
-		files = append(files, f)
+	// Function-level exemptions for otherwise pure-float32 files.
+	allowedFuncs := map[string]map[string]bool{
+		"pow.go": {"Pow10": true},
 	}
 
-	info := &types.Info{
-		Types: make(map[ast.Expr]types.TypeAndValue),
-		Defs:  make(map[*ast.Ident]types.Object),
-	}
-	conf := types.Config{Importer: importer.Default()}
-	if _, err := conf.Check("math32", fset, files, info); err != nil {
-		t.Fatalf("typecheck: %v", err)
+	tagSets := [][]string{
+		nil,
+		{"noasm"},
+		{"tinygo"},
 	}
 
-	seen := make(map[string]bool)
-	report := func(pos token.Pos, desc string) {
-		p := fset.Position(pos)
-		if allowed[p.Filename] {
-			return
+	for _, tags := range tagSets {
+		name := "default"
+		if len(tags) > 0 {
+			name = tags[0]
 		}
-		key := fmt.Sprintf("%s:%d", p.Filename, p.Line)
-		if !seen[key] {
-			seen[key] = true
-			t.Errorf("%s: unexpected float64 usage (%s)", key, desc)
-		}
-	}
+		t.Run(name, func(t *testing.T) {
+			ctx := build.Default
+			ctx.BuildTags = tags
+			pkg, err := ctx.ImportDir(".", 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			fset := token.NewFileSet()
+			type span struct{ start, end token.Pos }
+			var exemptSpans []span
+			var files []*ast.File
+			for _, fname := range pkg.GoFiles {
+				f, err := parser.ParseFile(fset, fname, nil, 0)
+				if err != nil {
+					t.Fatalf("parse %s: %v", fname, err)
+				}
+				files = append(files, f)
+				if funcs := allowedFuncs[fname]; funcs != nil {
+					for _, decl := range f.Decls {
+						if fn, ok := decl.(*ast.FuncDecl); ok && fn.Recv == nil && funcs[fn.Name.Name] {
+							exemptSpans = append(exemptSpans, span{fn.Pos(), fn.End()})
+						}
+					}
+				}
+			}
 
-	for expr, tv := range info.Types {
-		if tv.Type == types.Typ[types.Float64] {
-			report(expr.Pos(), "float64 expression")
-		}
-	}
-	for id, obj := range info.Defs {
-		if obj != nil && obj.Type() == types.Typ[types.Float64] {
-			report(id.Pos(), "float64 definition")
-		}
+			info := &types.Info{
+				Types: make(map[ast.Expr]types.TypeAndValue),
+				Defs:  make(map[*ast.Ident]types.Object),
+			}
+			conf := types.Config{Importer: importer.ForCompiler(fset, "source", nil)}
+			if _, err := conf.Check("math32", fset, files, info); err != nil {
+				t.Fatalf("typecheck: %v", err)
+			}
+
+			isExempt := func(pos token.Pos) bool {
+				p := fset.Position(pos)
+				if allowedFiles[p.Filename] {
+					return true
+				}
+				for _, s := range exemptSpans {
+					if pos >= s.start && pos <= s.end {
+						return true
+					}
+				}
+				return false
+			}
+
+			seen := make(map[string]bool)
+			report := func(pos token.Pos, desc string) {
+				if isExempt(pos) {
+					return
+				}
+				p := fset.Position(pos)
+				key := fmt.Sprintf("%s:%d", p.Filename, p.Line)
+				if !seen[key] {
+					seen[key] = true
+					t.Errorf("%s: unexpected float64 usage (%s)", key, desc)
+				}
+			}
+
+			for expr, tv := range info.Types {
+				if tv.Type == types.Typ[types.Float64] {
+					report(expr.Pos(), "float64 expression")
+				}
+			}
+			for id, obj := range info.Defs {
+				if obj != nil && obj.Type() == types.Typ[types.Float64] {
+					report(id.Pos(), "float64 definition")
+				}
+			}
+		})
 	}
 }
 

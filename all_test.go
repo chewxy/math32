@@ -1941,7 +1941,6 @@ func TestErfc(t *testing.T) {
 
 func TestExp(t *testing.T) {
 	testExp(t, Exp, "Exp")
-	// testExp(t, ExpGo, "ExpGo")
 }
 
 func testExp(t *testing.T, Exp func(float32) float32, name string) {
@@ -1979,7 +1978,6 @@ func TestExpm1(t *testing.T) {
 
 func TestExp2(t *testing.T) {
 	testExp2(t, Exp2, "Exp2")
-	// testExp2(t, Exp2Go, "Exp2Go")
 }
 
 func testExp2(t *testing.T, Exp2 func(float32) float32, name string) {
@@ -2719,12 +2717,6 @@ func BenchmarkExp(b *testing.B) {
 	}
 }
 
-// func BenchmarkExpGo(b *testing.B) {
-// 	for i := 0; i < b.N; i++ {
-// 		ExpGo(.5)
-// 	}
-// }
-
 func BenchmarkExpm1(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		Expm1(.5)
@@ -2736,12 +2728,6 @@ func BenchmarkExp2(b *testing.B) {
 		Exp2(.5)
 	}
 }
-
-// func BenchmarkExp2Go(b *testing.B) {
-// 	for i := 0; i < b.N; i++ {
-// 		Exp2Go(.5)
-// 	}
-// }
 
 func BenchmarkAbs(b *testing.B) {
 	for i := 0; i < b.N; i++ {
