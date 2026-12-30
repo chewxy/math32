@@ -3,14 +3,6 @@
 
 #include "textflag.h"
 
-// func archExp(x float32) float32
-TEXT ·archExp(SB),NOSPLIT,$0
-	JMP ·exp(SB)
-
-// func archExp2(x float32) float32
-TEXT ·archExp2(SB),NOSPLIT,$0
-	JMP ·exp2(SB)
-
 // func archLog(x float32) float32
 TEXT ·archLog(SB),NOSPLIT,$0
 	JMP ·log(SB)

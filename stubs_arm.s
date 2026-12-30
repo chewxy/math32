@@ -1,14 +1,6 @@
 //go:build !tinygo && !noasm
 #include "textflag.h"
 
-// func archExp(x float32) float32
-TEXT ·archExp(SB),NOSPLIT,$0
-	B ·exp(SB)
-
-// func archExp2(x float32) float32
-TEXT ·archExp2(SB),NOSPLIT,$0
-	B ·exp2(SB)
-
 // func archLog(x float32) float32
 TEXT ·archLog(SB),NOSPLIT,$0
 	B ·log(SB)

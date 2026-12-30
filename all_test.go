@@ -1977,10 +1977,10 @@ func TestExpm1(t *testing.T) {
 	}
 }
 
-// func TestExp2(t *testing.T) {
-// 	testExp2(t, Exp2, "Exp2")
-// 	testExp2(t, Exp2Go, "Exp2Go")
-// }
+func TestExp2(t *testing.T) {
+	testExp2(t, Exp2, "Exp2")
+	// testExp2(t, Exp2Go, "Exp2Go")
+}
 
 func testExp2(t *testing.T, Exp2 func(float32) float32, name string) {
 	for i := 0; i < len(vf); i++ {

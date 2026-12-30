@@ -18,5 +18,8 @@ jobs:
       with:
         go-version: 1.18
 
+    - name: Check no float64 usage
+      run: go test -v -run TestNoFloat64 .
+
     - name: Test
       run: go test -v ./...

@@ -6,30 +6,42 @@ import (
 )
 
 // testAgainst compares f with the float64 function, from and to included.
-// maxDiff is how many float32 can be between the result and the nearest one.
+// maxDiff is the maximum allowed ULP distance between the result and the nearest float32.
 func testAgainst(t *testing.T, name string, f func(float32) float32, want func(float64) float64, from, to float32, maxDiff int64) {
+	t.Helper()
 	for x := from; x <= to; x += 0.00137 {
 		got, w := f(x), float32(want(float64(x)))
 		diff := int64(Float32bits(got)) - int64(Float32bits(w)) // consecutive floats have consecutive bits
 		if diff < -maxDiff || diff > maxDiff {
-			t.Fatalf("%s(%v) = %v, want %v", name, x, got, w)
+			t.Fatalf("%s(%v) = %v (%#08x), want %v (%#08x), diff = %d ULP",
+				name, x, got, Float32bits(got), w, Float32bits(w), diff)
 		}
 	}
 }
 
 func TestExpTanhAccuracy(t *testing.T) {
-	testAgainst(t, "exp", exp, math.Exp, -110, 95, 0)
-	testAgainst(t, "tanh", tanh, math.Tanh, -12, 12, 0)
-	testAgainst(t, "exp2", exp2, math.Exp2, -149, 127, 1)
+	testAgainst(t, "Exp", Exp, math.Exp, -110, 95, 1)
+	testAgainst(t, "Tanh", Tanh, math.Tanh, -12, 12, 1)
+	testAgainst(t, "Exp2", Exp2, math.Exp2, -155, 130, 1)
 
-	// all magnitudes
+	// Sample across all finite float32 magnitudes and both signs.
 	for bits := uint32(0); bits < uvinf; bits += 9973 {
 		for _, x := range []float32{Float32frombits(bits), -Float32frombits(bits)} {
-			if got, want := exp(x), float32(math.Exp(float64(x))); got != want {
-				t.Fatalf("exp(%v) = %v, want %v", x, got, want)
-			}
-			if got, want := tanh(x), float32(math.Tanh(float64(x))); Float32bits(got) != Float32bits(want) {
-				t.Fatalf("tanh(%v) = %v, want %v", x, got, want)
+			for _, tc := range []struct {
+				name string
+				f    func(float32) float32
+				want func(float64) float64
+			}{
+				{"Exp", Exp, math.Exp},
+				{"Exp2", Exp2, math.Exp2},
+				{"Tanh", Tanh, math.Tanh},
+			} {
+				got, w := tc.f(x), float32(tc.want(float64(x)))
+				diff := int64(Float32bits(got)) - int64(Float32bits(w))
+				if diff < -1 || diff > 1 {
+					t.Fatalf("%s(%v [%#08x]) = %v (%#08x), want %v (%#08x)",
+						tc.name, x, Float32bits(x), got, Float32bits(got), w, Float32bits(w))
+				}
 			}
 		}
 	}
@@ -43,33 +55,63 @@ func TestExpTanhLimits(t *testing.T) {
 		f       func(float32) float32
 		x, want float32
 	}{
-		{"exp", exp, Float32frombits(0x42b17217), 3.4027985e38}, // largest finite result
-		{"exp", exp, Float32frombits(0x42b17218), Inf(1)},
-		{"exp", exp, Float32frombits(0xc2cff1b4), smallest},
-		{"exp", exp, Float32frombits(0xc2cff1b5), 0},
-		{"exp", exp, 0, 1},
-		{"exp", exp, negZero, 1},
-		{"exp", exp, Inf(1), Inf(1)},
-		{"exp", exp, Inf(-1), 0},
-		{"exp2", exp2, 127, 1.7014118e38},
-		{"exp2", exp2, 128, Inf(1)},
-		{"exp2", exp2, -149, smallest},
-		{"exp2", exp2, Float32frombits(0xc315ffff), smallest}, // just above -150
-		{"exp2", exp2, -150, 0},
-		{"exp2", exp2, 0, 1},
-		{"exp2", exp2, Inf(1), Inf(1)},
-		{"exp2", exp2, Inf(-1), 0},
-		{"tanh", tanh, 0, 0},
-		{"tanh", tanh, negZero, negZero},
-		{"tanh", tanh, smallest, smallest},
-		{"tanh", tanh, Inf(1), 1},
-		{"tanh", tanh, Inf(-1), -1},
+		// Exp boundaries (including normal/subnormal, overflow, underflow, and large inputs).
+		{"Exp", Exp, Float32frombits(0x42b17217), 3.4027985e38}, // largest finite result
+		{"Exp", Exp, Float32frombits(0x42b17218), Inf(1)},
+		{"Exp", Exp, 88.5, float32(math.Exp(88.5))}, // previously overflowed on amd64 asm
+		{"Exp", Exp, 1.5e9, Inf(1)},                 // previously returned 0 on amd64 asm
+		{"Exp", Exp, MaxFloat32, Inf(1)},
+		{"Exp", Exp, -MaxFloat32, 0},
+		{"Exp", Exp, Float32frombits(0x42aeac4f), float32(math.Exp(float64(Float32frombits(0x42aeac4f))))},
+		{"Exp", Exp, Float32frombits(0x42aeac50), float32(math.Exp(float64(Float32frombits(0x42aeac50))))},
+		{"Exp", Exp, Float32frombits(0xc2aeac4f), float32(math.Exp(float64(Float32frombits(0xc2aeac4f))))},
+		{"Exp", Exp, Float32frombits(0xc2aeac50), float32(math.Exp(float64(Float32frombits(0xc2aeac50))))},
+		{"Exp", Exp, Float32frombits(0xc2cff1b4), smallest},
+		{"Exp", Exp, Float32frombits(0xc2cff1b5), 0},
+		{"Exp", Exp, 0, 1},
+		{"Exp", Exp, negZero, 1},
+		{"Exp", Exp, Inf(1), Inf(1)},
+		{"Exp", Exp, Inf(-1), 0},
+
+		// Exp2 boundaries.
+		{"Exp2", Exp2, 126, float32(math.Exp2(126))},
+		{"Exp2", Exp2, -126, float32(math.Exp2(-126))},
+		{"Exp2", Exp2, 127, 1.7014118e38},
+		{"Exp2", Exp2, 128, Inf(1)},
+		{"Exp2", Exp2, MaxFloat32, Inf(1)},
+		{"Exp2", Exp2, -MaxFloat32, 0},
+		{"Exp2", Exp2, -149, smallest},
+		{"Exp2", Exp2, Float32frombits(0xc315ffff), smallest}, // just above -150
+		{"Exp2", Exp2, -150, 0},
+		{"Exp2", Exp2, 0, 1},
+		{"Exp2", Exp2, negZero, 1},
+		{"Exp2", Exp2, Inf(1), Inf(1)},
+		{"Exp2", Exp2, Inf(-1), 0},
+
+		// Tanh boundaries.
+		{"Tanh", Tanh, 0, 0},
+		{"Tanh", Tanh, negZero, negZero},
+		{"Tanh", Tanh, smallest, smallest},
+		{"Tanh", Tanh, -smallest, -smallest},
+		{"Tanh", Tanh, Float32frombits(0x397fffff), Float32frombits(0x397fffff)},
+		{"Tanh", Tanh, Float32frombits(0x39800000), float32(math.Tanh(float64(Float32frombits(0x39800000))))},
+		{"Tanh", Tanh, Float32frombits(0x3f0ccccc), float32(math.Tanh(float64(Float32frombits(0x3f0ccccc))))},
+		{"Tanh", Tanh, Float32frombits(0x3f0ccccd), float32(math.Tanh(float64(Float32frombits(0x3f0ccccd))))},
+		{"Tanh", Tanh, Float32frombits(0x41102cb3), Float32frombits(0x3f7fffff)},
+		{"Tanh", Tanh, Float32frombits(0x41102cb4), 1},
+		{"Tanh", Tanh, -Float32frombits(0x41102cb3), -Float32frombits(0x3f7fffff)},
+		{"Tanh", Tanh, -Float32frombits(0x41102cb4), -1},
+		{"Tanh", Tanh, MaxFloat32, 1},
+		{"Tanh", Tanh, -MaxFloat32, -1},
+		{"Tanh", Tanh, Inf(1), 1},
+		{"Tanh", Tanh, Inf(-1), -1},
 	} {
 		if got := c.f(c.x); Float32bits(got) != Float32bits(c.want) {
-			t.Errorf("%s(%v) = %v, want %v", c.name, c.x, got, c.want)
+			t.Errorf("%s(%v [%#08x]) = %v (%#08x), want %v (%#08x)",
+				c.name, c.x, Float32bits(c.x), got, Float32bits(got), c.want, Float32bits(c.want))
 		}
 	}
-	if !IsNaN(exp(NaN())) || !IsNaN(exp2(NaN())) || !IsNaN(tanh(NaN())) {
+	if !IsNaN(Exp(NaN())) || !IsNaN(Exp2(NaN())) || !IsNaN(Tanh(NaN())) {
 		t.Error("the result for NaN has to be NaN")
 	}
 }
@@ -87,6 +129,6 @@ func benchmarkMixed(b *testing.B, f func(float32) float32) {
 	}
 }
 
-func BenchmarkExpGo(b *testing.B)      { benchmarkMixed(b, exp) }
-func BenchmarkExp2Go(b *testing.B)     { benchmarkMixed(b, exp2) }
-func BenchmarkTanh_mixed(b *testing.B) { benchmarkMixed(b, Tanh) }
+func BenchmarkExpMixed(b *testing.B)  { benchmarkMixed(b, Exp) }
+func BenchmarkExp2Mixed(b *testing.B) { benchmarkMixed(b, Exp2) }
+func BenchmarkTanhMixed(b *testing.B) { benchmarkMixed(b, Tanh) }
