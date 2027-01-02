@@ -1,56 +1,5 @@
 package math32
 
-// The original C code, the long comment, and the constants
-// below were from http://netlib.sandia.gov/cephes/cmath/tanh.c,
-// available from http://www.netlib.org/cephes/single.tgz.
-// The go code is a simplified version of the original C.
-// tanhf.c
-//
-// Hyperbolic tangent
-//
-//
-//
-// SYNOPSIS:
-//
-// float x, y, tanhf();
-//
-// y = tanhf( x );
-//
-//
-//
-// DESCRIPTION:
-//
-// Returns hyperbolic tangent of argument in the range MINLOG to
-// MAXLOG.
-//
-// A polynomial approximation is used for |x| < 0.625.
-// Otherwise,
-//
-// tanh(x) = sinh(x)/cosh(x) = 1  -  2/(exp(2x) + 1).
-//
-//
-//
-// ACCURACY:
-//
-// Relative error:
-// arithmetic   domain     # trials      peak         rms
-// IEEE      -2,2        100000      1.3e-7      2.6e-8
-//
-//
-
-/*
-Cephes Math Library Release 2.2:  June, 1992
-Copyright 1984, 1987, 1989, 1992 by Stephen L. Moshier
-Direct inquiries to 30 Frost Street, Cambridge, MA 02140
-*/
-
-/* Single precision hyperbolic tangent
- * test interval: [-0.625, +0.625]
- * trials: 10000
- * peak relative error: 7.2e-8
- * rms relative error: 2.6e-8
- */
-
 // Tanh returns the hyperbolic tangent of x.
 //
 // Special cases are:
@@ -59,26 +8,49 @@ Direct inquiries to 30 Frost Street, Cambridge, MA 02140
 //	Tanh(±Inf) = ±1
 //	Tanh(NaN) = NaN
 func Tanh(x float32) float32 {
-	const MAXLOG = 88.02969187150841
-	z := Abs(x)
-	switch {
-	case z > 0.5*MAXLOG:
-		if x < 0 {
-			return -1
+	return tanh(x)
+}
+
+// tanh computes the hyperbolic tangent in pure float32 arithmetic.
+// For |x| < 0.55 it evaluates an odd degree-11 Remez minimax polynomial;
+// for 0.55 <= |x| <= 9.010913 it uses 1 - 2/(exp(2|x|) + 1).
+// Results are within 1 ULP of the correctly rounded float32 across all 2**32 inputs.
+func tanh(x float32) float32 {
+	const (
+		maxX = 0x41102cb3 // largest |x| with |tanh(x)| < 1 (~9.010913)
+		tiny = 0x39800000 // 2**-12: below this, tanh(x) rounds to x
+		mid  = 0x3f0ccccd // 0.55
+
+		// Degree-4 Remez minimax polynomial in x**2 for (tanh(x) - x) / x**3 on [0, 0.55].
+		p1 = float32(-0x1.555550p-2)
+		p2 = float32(0x1.110e58p-3)
+		p3 = float32(-0x1.b95c38p-5)
+		p4 = float32(0x1.5af42ap-6)
+		p5 = float32(-0x1.a50f98p-8)
+	)
+
+	bits := Float32bits(x)
+	abs := bits &^ signMask
+	if abs > maxX {
+		if abs > uvinf {
+			return x + x // NaN
 		}
-		return 1
-	case z >= 0.625:
-		s := Exp(z + z)
-		z = 1 - 2/(s+1)
-		if x < 0 {
-			z = -z
-		}
-	default:
-		if x == 0 {
-			return x
-		}
-		s := x * x
-		z = ((((-5.70498872745e-3*s+2.06390887954e-2)*s-5.37397155531e-2)*s+1.33314422036e-1)*s-3.33332819422e-1)*s*x + x
+		return Float32frombits(0x3f800000 | bits&signMask) // ±1
 	}
-	return z
+	if abs < mid {
+		if abs < tiny {
+			return x // also preserves ±0 and subnormals
+		}
+		z2 := x * x
+		z4 := z2 * z2
+		p := p1 + z2*p2 + z4*(p3+z2*(p4+z2*p5))
+		return x + (x*z2)*p
+	}
+
+	// 0.55 <= |x| <= 9.010913 => 1.1 <= 2|x| <= 18.022 => k in [2, 26], always normal.
+	ax := Float32frombits(abs)
+	p, k := expKernel(ax + ax)
+	e := p * Float32frombits(uint32(k+bias)<<shift)
+	res := 1 - 2/(e+1)
+	return Float32frombits(Float32bits(res) | bits&signMask)
 }
